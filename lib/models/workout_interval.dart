@@ -14,7 +14,7 @@ String formatSeconds(int totalSeconds) {
 }
 
 /// A single interval in a workout: a duration plus stroke/pedal rate and
-/// intensity, both stored as free text so they can describe anything
+/// intensity, both stored as free text so they can describe anything -
 /// ("20spm", "easy", "Z2", "max effort", etc).
 class WorkoutInterval {
   int durationSeconds;
