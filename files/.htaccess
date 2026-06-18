@@ -1,0 +1,9 @@
+# Block all direct access to this folder. Workouts should only be
+# read/written through api.php, never by fetching workouts.json directly.
+
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Deny from all
+</IfModule>

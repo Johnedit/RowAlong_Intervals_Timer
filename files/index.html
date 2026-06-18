@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RowAlong Timer Workouts</title>
+<style>
+  :root {
+    --green: #00ff66;
+    --bg: #0a0a0a;
+    --card-bg: #161616;
+    --border: #2a2a2a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: #eaeaea;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0;
+    padding: 24px;
+  }
+  h1 {
+    color: var(--green);
+    font-size: 22px;
+    margin-bottom: 4px;
+  }
+  .subtitle { color: #888; margin-bottom: 24px; font-size: 14px; }
+  .toolbar { margin-bottom: 16px; }
+  button {
+    background: var(--green);
+    color: #000;
+    border: none;
+    padding: 10px 16px;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  button.secondary {
+    background: transparent;
+    color: #ccc;
+    border: 1px solid var(--border);
+  }
+  button.danger {
+    background: #ff5050;
+    color: #fff;
+  }
+  .card {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    margin-bottom: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .card .info { flex: 1; min-width: 180px; }
+  .card .name { font-weight: 600; }
+  .card .meta { color: #888; font-size: 13px; margin-top: 4px; }
+  .card .actions { display: flex; gap: 8px; flex-shrink: 0; }
+  .empty { color: #888; padding: 24px 0; }
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.7);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 10;
+  }
+  .overlay.open { display: flex; }
+  .modal {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 24px;
+    width: 100%;
+    max-width: 560px;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+  .modal h2 { margin-top: 0; color: var(--green); font-size: 18px; }
+  label { display: block; margin: 16px 0 6px; font-size: 13px; color: #aaa; }
+  input[type=text], textarea {
+    width: 100%;
+    background: #0e0e0e;
+    border: 1px solid var(--border);
+    color: #eaeaea;
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 14px;
+  }
+  textarea {
+    font-family: "SFMono-Regular", Consolas, monospace;
+    min-height: 220px;
+    resize: vertical;
+  }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 20px;
+  }
+  .hint {
+    color: #777;
+    font-size: 12px;
+    margin-top: 6px;
+  }
+  .status { color: #ff8080; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+
+<h1>RowAlong Timer Workouts</h1>
+<div class="subtitle">Saved workouts for the RowAlong Timer app</div>
+
+<div class="toolbar">
+  <button onclick="openForm()">+ New Workout</button>
+</div>
+
+<div id="status" class="status"></div>
+<div id="list"></div>
+
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <h2 id="formTitle">New Workout</h2>
+    <label for="nameInput">Name</label>
+    <input type="text" id="nameInput" placeholder="e.g. Lead In Grind Sprint" />
+
+    <label for="csvInput">Workout CSV</label>
+    <textarea id="csvInput" placeholder="duration,spm,intensity&#10;0:30,,Lead in&#10;5:00,,Easy Spin Warmup"></textarea>
+    <div class="hint">Columns: duration (M:SS or H:MM:SS), spm, intensity. Header row optional.</div>
+
+    <div class="modal-actions">
+      <button class="secondary" onclick="closeForm()">Cancel</button>
+      <button onclick="save()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = 'api.php';
+let editingId = null;
+
+async function loadList() {
+  setStatus('');
+  try {
+    const res = await fetch(`${API}?action=list`);
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+    const data = await res.json();
+    renderList(data.workouts || []);
+  } catch (err) {
+    setStatus('Could not load workouts: ' + err.message);
+  }
+}
+
+function renderList(workouts) {
+  const list = document.getElementById('list');
+  if (workouts.length === 0) {
+    list.innerHTML = '<div class="empty">No workouts saved yet. Tap "New Workout" to add one.</div>';
+    return;
+  }
+  list.innerHTML = workouts.map(w => `
+    <div class="card">
+      <div class="info">
+        <div class="name">${escapeHtml(w.name)}</div>
+        <div class="meta">Updated ${formatDate(w.updated_at)}</div>
+      </div>
+      <div class="actions">
+        <button class="secondary" onclick="editWorkout('${w.id}')">Edit</button>
+        <button class="danger" onclick="deleteWorkout('${w.id}', '${escapeHtml(w.name)}')">Delete</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function openForm() {
+  editingId = null;
+  document.getElementById('formTitle').textContent = 'New Workout';
+  document.getElementById('nameInput').value = '';
+  document.getElementById('csvInput').value = '';
+  document.getElementById('overlay').classList.add('open');
+}
+
+function closeForm() {
+  document.getElementById('overlay').classList.remove('open');
+}
+
+async function editWorkout(id) {
+  setStatus('');
+  try {
+    const res = await fetch(`${API}?action=get&id=${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+    const w = await res.json();
+    editingId = w.id;
+    document.getElementById('formTitle').textContent = 'Edit Workout';
+    document.getElementById('nameInput').value = w.name;
+    document.getElementById('csvInput').value = w.csv;
+    document.getElementById('overlay').classList.add('open');
+  } catch (err) {
+    setStatus('Could not load that workout: ' + err.message);
+  }
+}
+
+async function save() {
+  const name = document.getElementById('nameInput').value.trim();
+  const csv = document.getElementById('csvInput').value.trim();
+  if (!name || !csv) {
+    setStatus('Name and CSV are both required.');
+    return;
+  }
+  setStatus('');
+  try {
+    const res = await fetch(`${API}?action=save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: editingId, name, csv })
+    });
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+    closeForm();
+    loadList();
+  } catch (err) {
+    setStatus('Could not save: ' + err.message);
+  }
+}
+
+async function deleteWorkout(id, name) {
+  if (!confirm(`Delete "${name}"? This can't be undone.`)) return;
+  setStatus('');
+  try {
+    const res = await fetch(`${API}?action=delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    if (!res.ok) throw new Error('Server returned ' + res.status);
+    loadList();
+  } catch (err) {
+    setStatus('Could not delete: ' + err.message);
+  }
+}
+
+function setStatus(msg) {
+  document.getElementById('status').textContent = msg;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatDate(iso) {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString();
+  } catch {
+    return iso;
+  }
+}
+
+loadList();
+</script>
+</body>
+</html>
