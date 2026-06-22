@@ -32,6 +32,12 @@ class _HomeScreenState extends State<HomeScreen> {
   int _currentIndex = 0;
   int _remaining = 0;
   Timer? _timer;
+  // Epoch: the real-world timestamp and timer state when play was last pressed.
+  // Every tick computes position from elapsed wall-clock time rather than
+  // counting ticks, so drift can never accumulate over a long workout.
+  DateTime? _epochTime;
+  int _epochIndex = 0;
+  int _epochRemaining = 0;
   bool _isRunning = false;
   bool _isComplete = false;
   bool _loading = true;
@@ -55,34 +61,58 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  void _tick(Timer t) {
-    if (!_isRunning) return;
-    setState(() {
-      if (_remaining > 1) {
-        _remaining -= 1;
-      } else {
-        _advance();
-      }
-    });
+  void _setEpoch() {
+    _epochTime = DateTime.now();
+    _epochIndex = _currentIndex;
+    _epochRemaining = _remaining;
   }
 
-  void _advance() {
-    if (_currentIndex + 1 < _intervals.length) {
-      _currentIndex += 1;
-      _remaining = _intervals[_currentIndex].durationSeconds;
-    } else {
-      _isComplete = true;
-      _isRunning = false;
+  void _tick(Timer t) {
+    if (!_isRunning || _epochTime == null) return;
+    final elapsedSec =
+        DateTime.now().difference(_epochTime!).inMilliseconds / 1000.0;
+    double rem = _epochRemaining - elapsedSec;
+    int idx = _epochIndex;
+    // Walk forward through intervals to find where we actually are.
+    while (rem <= 0) {
+      idx++;
+      if (idx >= _intervals.length) {
+        t.cancel();
+        _timer = null;
+        setState(() {
+          _isComplete = true;
+          _isRunning = false;
+        });
+        return;
+      }
+      rem += _intervals[idx].durationSeconds;
+    }
+    final newRemaining = rem.ceil();
+    if (idx != _currentIndex || newRemaining != _remaining) {
+      setState(() {
+        _currentIndex = idx;
+        _remaining = newRemaining;
+      });
     }
   }
 
   void _togglePlayPause() {
     if (_intervals.isEmpty || _isComplete) return;
-    setState(() => _isRunning = !_isRunning);
-    _timer ??= Timer.periodic(const Duration(seconds: 1), _tick);
+    if (_isRunning) {
+      _timer?.cancel();
+      _timer = null;
+      setState(() => _isRunning = false);
+    } else {
+      _setEpoch();
+      setState(() => _isRunning = true);
+      _timer = Timer.periodic(const Duration(milliseconds: 100), _tick);
+    }
   }
 
   void _reset() {
+    _timer?.cancel();
+    _timer = null;
+    _epochTime = null;
     setState(() {
       _currentIndex = 0;
       _remaining = _intervals.isNotEmpty ? _intervals[0].durationSeconds : 0;
@@ -93,19 +123,37 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _skip() {
     if (_intervals.isEmpty || _isComplete) return;
-    setState(_advance);
+    final next = _currentIndex + 1;
+    if (next >= _intervals.length) {
+      _timer?.cancel();
+      _timer = null;
+      setState(() {
+        _isComplete = true;
+        _isRunning = false;
+      });
+      return;
+    }
+    setState(() {
+      _currentIndex = next;
+      _remaining = _intervals[next].durationSeconds;
+    });
+    if (_isRunning) _setEpoch();
   }
 
   Future<void> _openSettings() async {
     final wasRunning = _isRunning;
+    _timer?.cancel();
+    _timer = null;
     setState(() => _isRunning = false);
     final result = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => const SettingsScreen()),
     );
     if (result == true) {
       await _load();
-    } else {
-      setState(() => _isRunning = wasRunning);
+    } else if (wasRunning) {
+      _setEpoch();
+      setState(() => _isRunning = true);
+      _timer = Timer.periodic(const Duration(milliseconds: 100), _tick);
     }
   }
 
